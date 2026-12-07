@@ -31,6 +31,7 @@
   .b-stopped { background: rgba(232,168,69,.18); color: var(--warn); }
   .b-exited  { background: rgba(239,95,107,.16); color: var(--bad); }
   .b-manual  { background: rgba(79,140,255,.16); color: var(--accent); }
+  .b-candidate { background: rgba(168,107,255,.18); color: #b58cff; }
   button { border: 1px solid var(--line); background: #22303f; color: var(--text);
            border-radius: 7px; padding: 7px 14px; cursor: pointer; font-size: 13px; }
   button:hover:not(:disabled) { border-color: var(--accent); }
@@ -38,15 +39,24 @@
   button.primary { background: var(--accent); border-color: var(--accent);
                    color: #fff; font-weight: 600; }
   button.danger { color: var(--bad); }
-  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
   label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
-  input { width: 100%; background: #0e1620; border: 1px solid var(--line);
+  input, select { width: 100%; background: #0e1620; border: 1px solid var(--line);
           color: var(--text); border-radius: 7px; padding: 8px 10px; font-size: 14px; }
+  select option { background: #0e1620; }
+  input:disabled, select:disabled { opacity: .5; }
+  .radio-row { display: grid; gap: 6px; margin-top: 4px; }
+  .radio { display: flex; gap: 8px; align-items: flex-start; font-size: 13px;
+           color: var(--text); margin: 0; cursor: pointer; }
+  .radio input { width: auto; margin-top: 3px; }
+  .radio.disabled { opacity: .45; cursor: not-allowed; }
+  .hint { font-size: 12px; color: var(--warn); margin-top: 6px; min-height: 16px; }
   .delays { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .status-line { font-size: 13px; color: var(--muted); margin-top: 8px;
                  min-height: 20px; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line); }
+  th, td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--line);
+           vertical-align: top; }
   th { color: var(--muted); font-weight: 500; }
   .verdict { padding: 10px 14px; border-radius: 8px; font-weight: 600;
              margin-bottom: 12px; }
@@ -63,16 +73,63 @@
   .muted { color: var(--muted); }
   .flash { color: var(--warn); font-size: 12px; margin-top: 6px; min-height: 16px; }
   code { background: #0e1620; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  .pill { font-size: 12px; color: var(--muted); }
 </style>
 </head>
 <body>
 <header>
-  <h1>转码工作进程取证台</h1>
-  <p>队列卡住时核对两个工作进程的现场。可预先暂停进程，设置停顿上限与两路采集延时后发起一轮采集；
-     仅采用两进程同时停稳时的读数，超时或进程退出则报告作废，轮末自动恢复本轮暂停的存活进程。</p>
+  <h1>转码工作进程取证台 · 通道换新</h1>
+  <p>核对两个工作进程的现场，做“停稳后取证”；也可在转码中选择一路调整每拍帧数（1～12），
+     以候选首帧验证后无缝接管。取证期间拒绝换新；换新期间拒绝新的暂停/恢复/取证请求；
+     全局一次只受理一次换新，样例实例最多同时三个。</p>
 </header>
 <main>
   <section class="grid2" id="workers"></section>
+
+  <section class="panel">
+    <h2>通道换新：转码中调整一路的每拍帧数</h2>
+    <div class="grid2">
+      <div>
+        <label for="replChannel">选择正在转码的通道（仅 running 可选）</label>
+        <select id="replChannel"></select>
+        <div class="hint" id="replChannelHint"></div>
+        <label for="replFpt">每拍帧数（1～12，整数）</label>
+        <input id="replFpt" type="number" min="1" max="12" step="1" value="4">
+      </div>
+      <div>
+        <label for="replWait">候选首帧等待上限（秒，0.5～60）</label>
+        <input id="replWait" type="number" min="0.5" max="60" step="0.1" value="5">
+        <label>换新手势</label>
+        <div class="radio-row" id="strategyRow">
+          <label class="radio"><input type="radio" name="replStrategy"
+                 value="parallel" checked>
+            <span>新旧并行试跑：候选先独立试跑，转出首帧后才停旧接管；
+                  另一路暂停时也必须用本方式（不主动停最后一路正常转码进程）</span></label>
+          <label class="radio" id="stopFirstLabel"><input type="radio" name="replStrategy"
+                 value="stop_first" id="strategyStopFirst">
+            <span>先停旧再拉新：停掉目标旧实例后立即拉候选；
+                  仅当<b>另一路正在转码</b>时可受理</span></label>
+        </div>
+        <label for="replDrill">候选行为（故障演练）</label>
+        <select id="replDrill">
+          <option value="none">正常候选：存活并转出首帧，验证后接管</option>
+          <option value="exit_before_first">故障演练：候选在首帧前退出（换新失败并清理）</option>
+          <option value="no_first_frame">超时演练：候选存活但不产出首帧（等待上限超时）</option>
+        </select>
+      </div>
+    </div>
+    <div class="row">
+      <button class="primary" id="replStartBtn">发起换新</button>
+      <span class="status-line" id="replMsg"></span>
+      <span class="pill" id="instanceCount"></span>
+    </div>
+    <div class="flash" id="replFlash"></div>
+  </section>
+
+  <section class="panel">
+    <h2>换新结果 / 最近一次换新</h2>
+    <div id="replaceReport"><p class="muted">尚无换新记录。</p></div>
+  </section>
 
   <section class="panel">
     <h2>发起一轮取证采集（一次只采一轮）</h2>
@@ -108,7 +165,10 @@
 <script>
 const WORKERS = {{ worker_names | tojson }};
 let roundActive = false;
+let replaceActive = false;
 let lastRoundId = null;
+let lastReplId = null;
+let latestWorkers = [];
 let pollTimer = null;
 
 async function api(path, opts) {
@@ -123,16 +183,30 @@ function badge(state) {
   return `<span class="badge b-${state}">${map[state] || state}</span>`;
 }
 
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g,
+    c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
 function renderWorkers(workers) {
+  latestWorkers = workers;
   const el = document.getElementById("workers");
   el.innerHTML = workers.map(w => {
     const s = w.state || {};
+    const roleBadge = s.role === "candidate"
+      ? '<span class="badge b-candidate">候选#' + esc(s.replacement_id || "?") + '</span>'
+      : (s.role === "primary" ? '<span class="badge b-manual">在用实例</span>' : "");
     return `<div class="panel">
       <h2>${w.name} <span style="float:right">${badge(w.proc_state)}</span></h2>
       <div class="kv">
-        <span class="k">PID</span><span>${w.pid ?? "—"}</span>
+        <span class="k">在用 PID</span><span>${w.pid ?? "—"} ${roleBadge}</span>
+        <span class="k">实际每拍帧数</span>
+        <span><b>${s.frames_per_tick ?? "—"}</b> 帧/拍
+            <span class="muted">（间隔 ${s.interval ?? "—"}s）</span></span>
         <span class="k">任务号</span><span>${s.task_id ?? "—"}</span>
         <span class="k">已转帧数</span><span>${s.frames_done ?? "—"}</span>
+        <span class="k">首帧时间</span>
+        <span>${s.first_frame_at ? new Date(s.first_frame_at * 1000).toLocaleTimeString() : "—"}</span>
         <span class="k">现场更新时间</span>
         <span>${s.updated_at ? new Date(s.updated_at * 1000).toLocaleTimeString() : "—"}</span>
         <span class="k">页面预暂停</span>
@@ -140,14 +214,74 @@ function renderWorkers(workers) {
       </div>
       <div class="row">
         <button onclick="pauseWorker('${w.name}')"
-          ${w.round_active || w.proc_state === "exited" ? "disabled" : ""}>暂停</button>
+          ${(w.round_active || replaceActive || w.proc_state === "exited") ? "disabled" : ""}>暂停</button>
         <button onclick="resumeWorker('${w.name}')"
-          ${w.round_active || w.proc_state !== "stopped" ? "disabled" : ""}>恢复</button>
+          ${(w.round_active || replaceActive || w.proc_state !== "stopped") ? "disabled" : ""}>恢复</button>
         <button class="danger" onclick="killWorker('${w.name}')"
+          ${(w.round_active || replaceActive) ? "disabled" : ""}
           title="SIGKILL 模拟进程崩溃，看护脚本会自动重新拉起">模拟进程退出</button>
       </div>
     </div>`;
   }).join("");
+  renderChannelSelect(workers);
+  updateReplFormState();
+}
+
+function renderChannelSelect(workers) {
+  const sel = document.getElementById("replChannel");
+  const prev = sel.value;
+  sel.innerHTML = workers.map(w => {
+    const s = w.state || {};
+    const label = `${w.name} — ${w.proc_state === "running" ? "转码中" :
+        w.proc_state === "stopped" ? "已暂停" : "已退出"}` +
+      ` · pid=${w.pid ?? "?"} · 每拍=${s.frames_per_tick ?? "?"}` +
+      ` · 已转=${s.frames_done ?? "?"}帧`;
+    return `<option value="${w.name}" ${w.proc_state !== "running" ? "disabled" : ""}>${esc(label)}</option>`;
+  }).join("");
+  if (prev && workers.some(w => w.name === prev)) sel.value = prev;
+  if (!sel.value) {
+    const firstRunning = workers.find(w => w.proc_state === "running");
+    if (firstRunning) sel.value = firstRunning.name;
+  }
+}
+
+function selectedChannel() {
+  return document.getElementById("replChannel").value;
+}
+
+function updateReplFormState() {
+  const ch = selectedChannel();
+  const chW = latestWorkers.find(w => w.name === ch);
+  const hint = document.getElementById("replChannelHint");
+  // 先停旧要求“另一路”正在运行
+  const other = latestWorkers.find(w => w.name !== ch);
+  const stopFirst = document.getElementById("strategyStopFirst");
+  const stopLabel = document.getElementById("stopFirstLabel");
+  const canStopFirst = !!other && other.proc_state === "running";
+  stopFirst.disabled = replaceActive || !canStopFirst;
+  stopLabel.classList.toggle("disabled", !canStopFirst || replaceActive);
+  if (!canStopFirst) {
+    hint.textContent = `另一路 ${other ? other.name : ""} 当前非转码中` +
+      `（${other ? other.proc_state : "无"}）：为保护最后一路正常转码进程，` +
+      `“先停旧再拉新”不可用，请使用“新旧并行试跑”。`;
+    if (stopFirst.checked) {
+      document.querySelector('input[name="replStrategy"][value="parallel"]').checked = true;
+    }
+  } else {
+    hint.textContent = `另一路 ${other.name} 正在转码（pid=${other.pid}），两种手势均可用。`;
+  }
+  // 换新进行中禁用表单
+  for (const id of ["replChannel", "replFpt", "replWait", "replDrill", "replStartBtn"]) {
+    document.getElementById(id).disabled = replaceActive;
+  }
+  document.querySelectorAll('input[name="replStrategy"]').forEach(r => {
+    r.disabled = replaceActive || (r.value === "stop_first" && !canStopFirst);
+  });
+  const msg = document.getElementById("replMsg");
+  if (replaceActive) {
+    const rec = lastReplRecord;
+    msg.textContent = rec ? `换新 #${rec.id}（${rec.channel}）进行中…` : "换新进行中…";
+  }
 }
 
 async function pauseWorker(name) {
@@ -164,6 +298,72 @@ async function killWorker(name) {
   flash(r.data.error || "已发送 SIGKILL，等待看护脚本重新拉起"); refresh();
 }
 function flash(msg) { document.getElementById("flash").textContent = msg || ""; }
+function replFlash(msg) { document.getElementById("replFlash").textContent = msg || ""; }
+
+async function startReplacement() {
+  replFlash("");
+  const channel = selectedChannel();
+  const fpt = parseInt(document.getElementById("replFpt").value, 10);
+  const wait = parseFloat(document.getElementById("replWait").value);
+  const strategy = document.querySelector('input[name="replStrategy"]:checked').value;
+  const drill = document.getElementById("replDrill").value;
+  const msg = document.getElementById("replMsg");
+  if (!channel) { replFlash("请选择正在转码的通道"); return; }
+  if (!Number.isInteger(fpt) || fpt < 1 || fpt > 12) {
+    replFlash("每拍帧数必须是 1～12 的整数"); return;
+  }
+  if (!(wait >= 0.5 && wait <= 60)) {
+    replFlash("候选首帧等待上限需在 0.5～60 秒之间"); return;
+  }
+  // 点击后立即禁用，防止 POST 返回前重复提交；失败时 refresh() 会按状态恢复。
+  const submitBtn = document.getElementById("replStartBtn");
+  submitBtn.disabled = true;
+  msg.textContent = "正在受理换新…";
+  const r = await api("/api/replacements", {
+    method: "POST",
+    body: JSON.stringify({ channel, frames_per_tick: fpt,
+                           first_frame_timeout: wait, strategy, drill })
+  });
+  if (!r.ok) { msg.textContent = ""; replFlash(r.data.error || "发起换新失败"); refresh(); return; }
+  lastReplId = r.data.replacement_id;
+  msg.textContent = `换新 #${r.data.replacement_id} 已受理…`;
+  refresh();
+}
+document.getElementById("replStartBtn").addEventListener("click", startReplacement);
+document.getElementById("replChannel").addEventListener("change", updateReplFormState);
+
+let lastReplRecord = null;
+function renderReplacement(rec) {
+  lastReplRecord = rec;
+  const el = document.getElementById("replaceReport");
+  if (!rec) { el.innerHTML = '<p class="muted">尚无换新记录。</p>'; return; }
+  const verdictMap = { running: "换新进行中…", success: "成功：候选已转出首帧并接管",
+                       failed: "失败：候选未接管，已清理/恢复" };
+  const strategyMap = { parallel: "新旧并行试跑", stop_first: "先停旧再拉新" };
+  const drillMap = { none: "正常候选", exit_before_first: "候选首帧前退出（演练）",
+                     no_first_frame: "候选不产首帧（超时演练）" };
+  let html = `<div class="verdict ${rec.status}">换新 #${rec.id} · ${esc(rec.channel)}：` +
+             `${verdictMap[rec.status]}` +
+             (rec.reason ? ` — ${esc(rec.reason)}` : "") + `</div>`;
+
+  html += `<table><thead><tr><th>环节</th><th>旧实例（接管前在用）</th><th>候选 / 接管实例</th></tr></thead><tbody>`;
+  html += `<tr><td>PID</td><td>${rec.old_pid ?? "—"}</td><td>${rec.candidate_pid ?? "—"}` +
+           (rec.candidate_returncode != null ? `（退出码 ${rec.candidate_returncode}）` : "") +
+           (rec.restored_pid ? `；恢复实例 pid=${rec.restored_pid}` : "") + `</td></tr>`;
+  html += `<tr><td>实际每拍帧数</td><td>${rec.old_frames_per_tick ?? "—"} 帧/拍</td>` +
+          `<td><b>${rec.frames_per_tick}</b> 帧/拍</td></tr>`;
+  html += `<tr><td>手势 / 演练</td><td colspan="2">${strategyMap[rec.strategy] || rec.strategy}` +
+           ` ｜ ${drillMap[rec.drill] || rec.drill} ｜ 首帧等待上限 ${rec.first_frame_timeout}s` +
+           (rec.instance_count_before != null ? ` ｜ 受理时样例实例 ${rec.instance_count_before}/3` : "") +
+           `</td></tr>`;
+  html += `<tr><td>首帧用时 / 接管用时</td><td colspan="2">` +
+           `${rec.first_frame_elapsed != null ? rec.first_frame_elapsed + "s" : "—"} / ` +
+           `${rec.takeover_elapsed != null ? rec.takeover_elapsed + "s" : "—"}</td></tr>`;
+  html += `</tbody></table>`;
+  html += `<div class="events" style="margin-top:10px">` + rec.events.map(e =>
+    `<div><span class="t">+${e.t}s</span>${esc(e.message)}</div>`).join("") + `</div>`;
+  el.innerHTML = html;
+}
 
 async function startRound() {
   const delays = {};
@@ -208,7 +408,7 @@ function renderReport(rec) {
   html += `<p class="muted" style="margin:10px 0 6px">停顿上限 ${rec.pause_limit}s；
            采集延时：${WORKERS.map(n => `${n}=${rec.delays[n]}s`).join("，")}</p>`;
   html += `<div class="events">` + rec.events.map(e =>
-    `<div><span class="t">+${e.t}s</span>${e.message}</div>`).join("") + `</div>`;
+    `<div><span class="t">+${e.t}s</span>${esc(e.message)}</div>`).join("") + `</div>`;
   el.innerHTML = html;
 }
 
@@ -216,14 +416,22 @@ async function refresh() {
   const r = await api("/api/status");
   if (!r.ok) return;
   roundActive = r.data.round_active;
+  replaceActive = !!r.data.replacement_active;
   renderWorkers(r.data.workers);
   const rec = r.data.latest_round;
   if (rec && rec.id !== lastRoundId) lastRoundId = rec.id;
   renderReport(rec);
-  document.getElementById("startBtn").disabled = roundActive;
+  const repl = r.data.latest_replacement;
+  if (repl && repl.id !== lastReplId && !replaceActive) lastReplId = repl.id;
+  renderReplacement(repl);
+  document.getElementById("startBtn").disabled = roundActive || replaceActive;
   const msg = document.getElementById("startMsg");
-  if (roundActive) msg.textContent = `第 ${lastRoundId} 轮采集中，一轮未结束前不能发起新轮次`;
+  if (replaceActive) msg.textContent = "换新进行中，取证采集与手动暂停/恢复均被拒绝";
+  else if (roundActive) msg.textContent = `第 ${lastRoundId} 轮采集中，一轮未结束前不能发起新轮次`;
   else if (rec) msg.textContent = `第 ${rec.id} 轮已结束（${rec.status}）`;
+  document.getElementById("instanceCount").textContent =
+    `样例实例 ${r.data.sample_instance_count ?? "?"}/${r.data.max_sample_instances ?? 3}`;
+  updateReplFormState();
 }
 
 refresh();

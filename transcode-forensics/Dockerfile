@@ -6,7 +6,7 @@ COPY web/requirements.txt /opt/app/requirements.txt
 RUN pip install --no-cache-dir -r /opt/app/requirements.txt
 COPY web /opt/app/web
 COPY workers /opt/workers
-RUN chmod +x /opt/workers/entrypoint.sh
+RUN chmod +x /opt/workers/entrypoint.sh /opt/workers/healthcheck.sh
 
 ENV PYTHONUNBUFFERED=1 \
     FORENSICS_DATA_DIR=/data

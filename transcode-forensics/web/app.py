@@ -27,6 +27,9 @@ from typing import Any, Optional
 
 from flask import Flask, jsonify, render_template, request
 
+from replacement import MANAGER as REPLACEMENTS
+from replacement import count_sample_instances
+
 DATA_DIR = os.environ.get("FORENSICS_DATA_DIR", "/data")
 WORKER_NAMES = os.environ.get("WORKER_NAMES", "worker1 worker2").split()
 # 停顿上限与采集延时的页面可填范围（秒），防止误填超长等待
@@ -397,9 +400,16 @@ def api_status():
         round_active = STATE.round is not None \
             and STATE.round.status == "running"
         latest = _round_to_dict(STATE.round) if STATE.round else None
+        repl_active = REPLACEMENTS.is_running()
+        latest_repl = REPLACEMENTS.active.to_dict() \
+            if REPLACEMENTS.active is not None else None
     return jsonify({"workers": workers,
                     "round_active": round_active,
-                    "latest_round": latest})
+                    "latest_round": latest,
+                    "replacement_active": repl_active,
+                    "latest_replacement": latest_repl,
+                    "sample_instance_count": count_sample_instances(),
+                    "max_sample_instances": 3})
 
 
 @app.post("/api/workers/<name>/pause")
@@ -410,6 +420,9 @@ def api_pause(name: str):
         if STATE.round and STATE.round.status == "running":
             return jsonify({"ok": False,
                             "error": "采集轮次进行中，禁止手动暂停/恢复"}), 409
+        if REPLACEMENTS.is_running():
+            return jsonify({"ok": False,
+                            "error": "通道换新进行中，换新期间拒绝新的暂停请求"}), 409
         pid = read_pid(name)
         pstate = process_state(pid)
         if pstate == "exited":
@@ -435,6 +448,9 @@ def api_resume(name: str):
         if STATE.round and STATE.round.status == "running":
             return jsonify({"ok": False,
                             "error": "采集轮次进行中，禁止手动暂停/恢复"}), 409
+        if REPLACEMENTS.is_running():
+            return jsonify({"ok": False,
+                            "error": "通道换新进行中，换新期间拒绝新的恢复请求"}), 409
         pid = read_pid(name)
         pstate = process_state(pid)
         if pstate == "exited":
@@ -455,6 +471,10 @@ def api_kill(name: str):
     if name not in WORKER_NAMES:
         return jsonify({"ok": False, "error": "未知进程"}), 404
     with STATE.lock:
+        if REPLACEMENTS.is_running():
+            return jsonify({"ok": False,
+                            "error": "通道换新进行中，换新期间拒绝模拟退出操作"
+                                     "（候选故障请使用换新表单的演练模式）"}), 409
         STATE.manual_paused.discard(name)
     pid = read_pid(name)
     if process_state(pid) == "exited":
@@ -504,6 +524,10 @@ def api_start_round():
                         "error": "已有一轮采集中，一次只允许一轮"}), 409
 
     with STATE.lock:
+        if REPLACEMENTS.is_running():
+            STATE.round_lock.release()
+            return jsonify({"ok": False,
+                            "error": "通道换新进行中，换新期间拒绝发起取证采集"}), 409
         STATE.round_counter += 1
         rec = RoundRecord(
             id=STATE.round_counter,
@@ -547,5 +571,33 @@ def _round_to_dict(rec: RoundRecord) -> dict[str, Any]:
     }
 
 
+# --------------------------------------------------------------------------- #
+# 通道换新（热调每拍帧数）
+# --------------------------------------------------------------------------- #
+@app.post("/api/replacements")
+def api_start_replacement():
+    body = request.get_json(silent=True) or {}
+    # 与取证轮次的准入互斥：两者都在 STATE.lock 内完成“检查在途状态 + 登记”，
+    # 因此不会出现轮次与换新同时受理的竞态。
+    with STATE.lock:
+        if STATE.round and STATE.round.status == "running":
+            return jsonify({"ok": False,
+                            "error": "取证轮次进行中，取证期间拒绝换新"}), 409
+        rec, err = REPLACEMENTS.admit(body)
+    if err is not None:
+        return jsonify(err[0]), err[1]
+    return jsonify({"ok": True, "replacement_id": rec.id,
+                    "status_endpoint": f"/api/replacements/{rec.id}"})
+
+
+@app.get("/api/replacements/<int:repl_id>")
+def api_get_replacement(repl_id: int):
+    rec = REPLACEMENTS.get(repl_id)
+    if rec is None:
+        return jsonify({"ok": False, "error": "换新记录不存在"}), 404
+    return jsonify({"ok": True, "replacement": rec.to_dict()})
+
+
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8000")),
+            threaded=True)

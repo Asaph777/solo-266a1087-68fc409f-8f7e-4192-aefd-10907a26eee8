@@ -9,6 +9,8 @@ mkdir -p "$DATA_DIR"
 export FORENSICS_DATA_DIR="$DATA_DIR"
 export WORKER_NAMES="worker1 worker2"
 export WORKER_INTERVAL="0.2"
+# web 换新管理器从本路径拉起候选/恢复实例（Docker 内默认 /opt/workers/...）
+export SAMPLE_WORKER_SCRIPT="$ROOT_DIR/workers/sample_worker.py"
 
 cleanup() {
   for n in $WORKER_NAMES; do

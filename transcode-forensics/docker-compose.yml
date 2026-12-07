@@ -11,7 +11,7 @@ services:
       - forensics-data:/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "kill -0 $$(cat /data/worker1.pid) && kill -0 $$(cat /data/worker2.pid)"]
+      test: ["CMD-SHELL", "sh /opt/workers/healthcheck.sh"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -19,12 +19,15 @@ services:
   web:
     image: transcode-forensics:latest
     build: .
-    # 与 workers 共享 PID 命名空间，Flask 才能对两个样例进程发 SIGSTOP/SIGCONT
+    # 与 workers 共享 PID 命名空间，Flask 才能对两个样例进程发 SIGSTOP/SIGCONT，
+    # 也才能在换新时从 web 容器直接拉起/停止候选与恢复实例（同一 PID 表）。
     pid: "service:workers"
     command: ["python", "/opt/app/web/app.py"]
     environment:
       FORENSICS_DATA_DIR: /data
       WORKER_NAMES: "worker1 worker2"
+      WORKER_INTERVAL: "0.2"
+      SAMPLE_WORKER_SCRIPT: "/opt/workers/sample_worker.py"
       PORT: "8000"
     ports:
       - "8000:8000"
